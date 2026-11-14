@@ -1,4 +1,4 @@
-## Tải glibc 2.31
+## 1. Tải glibc 2.31
 
 **setup-libc.sh**
 ```bash
@@ -69,3 +69,74 @@ printf '\nXong. Chỉ tạo các file trong %s:\n  %s\n  libc.so.6\n  ld-linux-x
 printf 'Không tải/compile/patch/chạy challenge.\n'
 ```
 
+
+## 2. Cài đặt môi trường biên dịch qua Docker
+
+Nguyên nhân của bước này: binary khi được complie bằng cách tải source C về biên dịch ra sẽ không tự động tương thích với glibc khi patch, dẫn đến việc patch bằng `patchelf` xong vẫn có khả năng không chạy được.
+
+Vậy nên ta sẽ cài môi trường để biên dịch bằng docker. Mặc dù có một cách khác có thể sẽ nhẹ hơn đôi chút là dùng `sysroot`. Nhưng để ổn định và đỡ phải để ý tiểu tiết nhiều cho mệt đầu, và sysroot cũng không thực sự nhẹ hơn quá nhiều, nên mình sẽ sử dụng cách này.
+
+> [!WARNING]
+> **Đừng có vứt mã độc vào cái này, vì nó chỉ được thiết kế để chạy tối giản, phục vụ đúng mục đích biên dịch code C cho đúng phiên bản thôi**
+
+**Build docker**:
+
+Chỉ cần build cái này một lần
+
+```bash
+sudo service docker start
+
+sudo docker build -t glibc231-compiler -f - . <<'DOCKERFILE'
+FROM ubuntu:20.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       gcc \
+       libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /work
+DOCKERFILE
+```
+
+**Chạy trong docker để biên dịch source code C thuần đúng với phiên bản Ubuntu cũ 20.04 + glibc 2.31**:
+
+Chạy cái này khi muốn biên dịch từ C ra binary cho glibc 2.31:
+
+```bash
+sudo docker run --rm -it \
+  -v "$PWD:/work" \
+  -w /work \
+  glibc231-compiler bash
+```
+* **Lưu ý:** Nếu gặp lỗi `Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?`. Chỉ cần start lại docker như lệnh dưới đây và chạy lại lệnh trên
+```bash
+ sudo service docker start
+```
+* Khi cần thoát khỏi docker (và vẫn giữ nguyên image `glibc231-compiler`):
+```bash
+sudo service docker stop
+sudo systemctl stop docker.socket
+```
+
+## 3. Biên dịch file code C
+
+```bash
+gcc -std=c99 -g \
+  -Wno-unused-result \
+  -Wno-free-nonheap-object \
+  <chall>.c -o <chall> -ldl
+```
+
+## 4. Patch `libc` và `ld`
+
+```bash
+cp <chall> <chall_patched>
+
+patchelf \
+  --set-interpreter "$PWD/ld-linux-x86-64.so.2" \
+  --set-rpath "$PWD" \
+  <chall_patched>
+```
