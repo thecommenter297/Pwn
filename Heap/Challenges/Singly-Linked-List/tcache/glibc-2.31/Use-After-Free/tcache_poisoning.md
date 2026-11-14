@@ -17,7 +17,7 @@
 
 ```
 
-* **Stage 2**:
+* **Stage 2**: Tcache poisoning (Overwriting fd/next pointer via Use-After-Free)
 
 ```bash
                   +-----------------+          +-----------------+
