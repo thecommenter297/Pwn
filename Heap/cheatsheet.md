@@ -63,14 +63,77 @@ End of Heap (brk)   --> +-------------------------------+
 
 The tcache metadata (`tcache_perthread_struct`) is allocated on the first `malloc()` call. For example, if we **initially** allocate `0x80` bytes using `malloc(0x80)`:
 
+
+<details>
+<summary>Glibc 2.26 - 2.29</summary>
+
 ```bash
-HEAP - GLIBC
+HEAP - GLIBC 2.26 TO 2.29
+
+0x5c8105f42000  +---------------------------+
+                | tcache_perthread_struct   |
+                |                           |
+                | Chunk size: 0x250         |
+                | Struct size: 0x240 bytes  |
+                +---------------------------+
+
+0x5c8105f42250  +---------------------------+
+                | malloc(0x80)              |
+                |                           |
+                | Chunk size: 0x90          |
+                +---------------------------+
+
+0x5c8105f422e0  +---------------------------+
+                | Top chunk                 |
+                |                           |
+                | Remaining heap memory     |
+                |                           |
+                +---------------------------+
+```
+
+```text
+=====================================================================
+NOTES - GLIBC 2.26 TO 2.29
+=====================================================================
+
+1. counts[64]
+   Each element is 1 byte.
+   Total size: 64 * 1 = 0x40 bytes.
+
+2. entries[64]
+   Each element is a tcache_entry pointer (8 bytes).
+   Total size: 64 * 8 = 0x200 bytes.
+
+3. tcache_perthread_struct
+   Struct size: 0x240 bytes.
+   Chunk size:  0x250 bytes.
+
+4. Tcache was introduced in glibc 2.26.
+
+5. The tcache metadata chunk is allocated from the heap.
+
+6. Tcache initialization normally occurs before the first
+   user allocation is returned.
+
+7. The diagram assumes that the heap initially contains
+   no other allocated chunks.
+
+8. All addresses are illustrative.
+```
+
+</details>
+
+<details>
+<summary>Glibc 2.30 - 2.41</summary>
+
+```bash
+HEAP - GLIBC 2.30 TO 2.41
 
 0x5c8105f42000  +---------------------------+
                 | tcache_perthread_struct   |
                 |                           |
                 | Chunk size: 0x290         |
-                | User data: 0x280 bytes    |
+                | Struct size: 0x280 bytes  |
                 +---------------------------+
 
 0x5c8105f42290  +---------------------------+
@@ -83,10 +146,267 @@ HEAP - GLIBC
                 | Top chunk                 |
                 |                           |
                 | Remaining heap memory     |
-                | Size: 0x20ce0             |
                 |                           |
                 +---------------------------+
 ```
+
+```text
+=====================================================================
+NOTES - GLIBC 2.30 TO 2.41
+=====================================================================
+
+1. counts[64]
+   Each element is uint16_t (2 bytes).
+   Total size: 64 * 2 = 0x80 bytes.
+
+2. entries[64]
+   Each element is a tcache_entry pointer (8 bytes).
+   Total size: 64 * 8 = 0x200 bytes.
+
+3. tcache_perthread_struct
+   Struct size: 0x280 bytes.
+   Chunk size:  0x290 bytes.
+
+4. Beginning with glibc 2.30, counts[] uses uint16_t
+   instead of the previous 1-byte element type.
+
+5. The metadata chunk grows from 0x250 to 0x290 bytes.
+
+6. glibc 2.32:
+   Safe-Linking is introduced for tcache_entry->next.
+
+   This does not change tcache_perthread_struct size.
+
+7. glibc 2.34:
+   tcache_entry->key changes from the tcache pointer
+   to a process-wide tcache_key value.
+
+   This does not change tcache_perthread_struct size.
+
+8. glibc 2.41:
+   calloc() gains a tcache allocation path.
+
+   No tcache_perthread_struct layout change.
+
+9. The metadata chunk normally precedes the first
+   user allocation in a freshly initialized heap.
+
+10. All addresses are illustrative.
+```
+
+</details>
+
+<details>
+<summary>Glibc 2.42</summary>
+
+```bash
+HEAP - GLIBC 2.42
+
+0x5c8105f42000  +---------------------------+
+                | tcache_perthread_struct   |
+                |                           |
+                | Chunk size: 0x300         |
+                | Struct size: 0x2f8 bytes  |
+                +---------------------------+
+
+0x5c8105f42300  +---------------------------+
+                | malloc(0x80)              |
+                |                           |
+                | Chunk size: 0x90          |
+                +---------------------------+
+
+0x5c8105f42390  +---------------------------+
+                | Top chunk                 |
+                |                           |
+                | Remaining heap memory     |
+                |                           |
+                +---------------------------+
+```
+
+```text
+=====================================================================
+NOTES - GLIBC 2.42
+=====================================================================
+
+1. TCACHE_MAX_BINS
+   Total bins: 76.
+
+   Small bins: 64
+   Large bins: 12
+
+2. num_slots[76]
+   Replaces counts[64].
+
+   Each element is uint16_t (2 bytes).
+   Total size: 76 * 2 = 0x98 bytes.
+
+3. entries[76]
+   Each element is a tcache_entry pointer (8 bytes).
+   Total size: 76 * 8 = 0x260 bytes.
+
+4. tcache_perthread_struct
+   num_slots[76]: 0x098 bytes.
+   entries[76]:   0x260 bytes.
+
+   Struct size:   0x2f8 bytes.
+   Chunk size:    0x300 bytes.
+
+5. The number of tcache bins increases from 64 to 76.
+
+6. The counter array changes from counts[] to num_slots[].
+
+   counts[i]:
+       Number of chunks currently stored.
+
+   num_slots[i]:
+       Number of additional chunks that can be stored.
+
+7. The metadata chunk grows from 0x290 to 0x300 bytes.
+
+8. The metadata chunk is normally initialized before
+   the first user allocation is returned.
+
+9. request2size(0x2f8) = 0x300.
+
+   The allocated chunk can use the following chunk's
+   prev_size field as part of its usable memory.
+
+10. All addresses are illustrative.
+```
+
+</details>
+
+<details>
+<summary>Glibc 2.43 - 2.44</summary>
+
+**Before tcache initialization:**
+
+```bash
+HEAP - GLIBC 2.43 / 2.44
+
+0x5c8105f42000  +---------------------------+
+                | malloc(0x80)              |
+                |                           |
+                | Chunk size: 0x90          |
+                +---------------------------+
+
+0x5c8105f42090  +---------------------------+
+                | Top chunk                 |
+                |                           |
+                | Remaining heap memory     |
+                |                           |
+                +---------------------------+
+
+
+tcache --> __tcache_dummy.inactive
+
+(No tcache metadata chunk allocated yet)
+```
+
+**After tcache initialization:**
+
+```bash
+HEAP - GLIBC 2.43 / 2.44
+
+0x5c8105f42000  +---------------------------+
+                | malloc(0x80)              |
+                |                           |
+                | Chunk size: 0x90          |
+                | Status: Freed to tcache   |
+                +---------------------------+
+
+0x5c8105f42090  +---------------------------+
+                | tcache_perthread_struct   |
+                |                           |
+                | Chunk size: 0x300         |
+                | Struct size: 0x2f8 bytes  |
+                +---------------------------+
+
+0x5c8105f42390  +---------------------------+
+                | Top chunk                 |
+                |                           |
+                | Remaining heap memory     |
+                |                           |
+                +---------------------------+
+
+
+tcache --> Real tcache_perthread_struct
+```
+
+```text
+=====================================================================
+NOTES - GLIBC 2.43 TO 2.44
+=====================================================================
+
+1. TCACHE_MAX_BINS
+   Total bins: 76.
+
+   Small bins: 64
+   Large bins: 12
+
+2. num_slots[76]
+   Each element is uint16_t (2 bytes).
+   Total size: 0x98 bytes.
+
+3. entries[76]
+   Each element is a tcache_entry pointer (8 bytes).
+   Total size: 0x260 bytes.
+
+4. tcache_perthread_struct
+   Struct size: 0x2f8 bytes.
+   Chunk size:  0x300 bytes.
+
+   No size change compared to glibc 2.42.
+
+5. Lazy tcache initialization
+   Introduced in glibc 2.43.
+
+   The actual tcache_perthread_struct no longer needs
+   to be allocated before the first user malloc() returns.
+
+6. __tcache_dummy
+   Used to represent inactive or disabled tcache states.
+
+   Possible states include:
+
+       __tcache_dummy.inactive
+       __tcache_dummy.disabled
+       Real tcache_perthread_struct
+
+7. Before initialization
+   No actual tcache metadata chunk is allocated.
+
+   The thread-local tcache pointer can refer to
+   __tcache_dummy.inactive.
+
+8. After initialization
+   A real tcache_perthread_struct is allocated.
+
+   The tcache pointer then refers to that structure.
+
+9. Metadata location
+   The tcache metadata chunk is not guaranteed to be
+   the first allocated chunk on the heap.
+
+   It may be created after one or more user allocations.
+
+10. The diagrams illustrate one possible allocation order.
+
+    Actual chunk addresses and ordering depend on the
+    allocator state and the execution path.
+
+11. Default maximum chunks per bin: 16.
+
+12. Fastbins are removed beginning with glibc 2.43.
+
+13. The tcache metadata structure remains the same
+    size in glibc 2.44.
+```
+
+</details>
+
+
+### Tcachebins
 
 <details>
   <summary>Glibc 2.31</summary>
@@ -185,6 +505,806 @@ NOTES - GLIBC 2.31
 10. Bin 0x410:
     Chunk size: 0x410.
     Maximum malloc request size: 1032 bytes.
+```
+
+</details>
+
+<details>
+  <summary>Glibc 2.32 - 2.33</summary>
+
+```bash
+==============================================================================================================================
+                                    TCACHE MEMORY MAP AND LINKED LISTS - GLIBC 2.32 / 2.33
+==============================================================================================================================
+
+    tcache_perthread_struct
+    (Chunk size: 0x290)
+
++--------------------------------+
+| prev_size : 0x0000000000000000 | +0x00
++--------------------------------+
+| size      : 0x0000000000000291 | +0x08
++--------------------------------+
+| counts[64]                     | +0x10
+|  [0] Bin 0x20 : 2              |
+|  [1] Bin 0x30 : 7 (MAX)        |
+|  ...                           |
++--------------------------------+
+| entries[64]                    | +0x90
+|                                |         +--------------------+         +--------------------+
+|                                |         |     prev_size      |         |     prev_size      |
+|                                |         +--------------------+         +--------------------+
+|                                |         |        size        |         |        size        |
+|                                |         +--------------------+         +--------------------+
+|  [0] Bin 0x20 -----------------+-------->|    encoded next    +-------->|    encoded next    +-------> NULL
+|                                |         +--------------------+         +--------------------+
+|                                |         |    key = tcache    |         |    key = tcache    |
+|                                |         +--------------------+         +--------------------+
+|                                |         Chunk 1                        Chunk 2
+|                                |         (Last freed)                   (Freed earlier)
+|                                |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |     prev_size      |         |     prev_size      |                  |     prev_size      |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |        size        |         |        size        |                  |        size        |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|  [1] Bin 0x30 -----------------+-------->|    encoded next    +-------->|    encoded next    +------> ... ---->|    encoded next    +-------> NULL
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |    key = tcache    |         |    key = tcache    |                  |    key = tcache    |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         Chunk 1                        Chunk 2                                    Chunk 7 (MAX)
+|                                |
+|  ...                           |
+|                                |
+|  [63] Bin 0x410 ---------------+--------> NULL
+|                                |
++--------------------------------+
+
+
+==============================================================================================================================
+NOTES - GLIBC 2.32 / 2.33
+==============================================================================================================================
+
+1. counts[64]
+   Each element is uint16_t (2 bytes).
+   Total size: 64 * 2 = 0x80 bytes.
+   Offset: +0x10 from chunk start.
+
+2. entries[64]
+   Each element is a tcache_entry pointer (8 bytes).
+   Total size: 64 * 8 = 0x200 bytes.
+   Offset: +0x90 from chunk start.
+
+3. tcache_perthread_struct
+   User-data size: 0x280 bytes.
+   Chunk size:     0x290 bytes.
+
+   No layout changes compared to glibc 2.31.
+
+4. next (Safe-Linking)
+   Beginning with glibc 2.32, next is no longer stored as a raw pointer.
+
+   Stored value:
+
+       encoded_next = (address_of_next >> 12) XOR real_next
+
+   Decoded value:
+
+       real_next = (address_of_next >> 12) XOR encoded_next
+
+   This applies to the next field inside every tcache_entry.
+
+5. entries[i]
+   The head pointer stored inside tcache_perthread_struct is NOT Safe-Linked.
+
+   entries[i] = raw pointer to the first tcache_entry.
+
+6. Last entry
+   Even when the logical next pointer is NULL, the stored value is encoded.
+
+       encoded_NULL = address_of_next >> 12
+
+   Therefore, the next field of the last chunk is normally NOT zero.
+
+7. key = tcache
+   The key field still stores the address of the current thread's
+   tcache_perthread_struct.
+
+   Safe-Linking does not encode this key field.
+
+8. tcache_entry layout
+   +0x00 : next (8 bytes, encoded)
+   +0x08 : key  (8 bytes, raw tcache pointer)
+
+9. Tcache remains LIFO.
+   The most recently freed chunk becomes the list head.
+
+10. Default maximum chunks per bin: 7.
+
+11. The diagrams show logical links.
+    The actual memory contains encoded next values.
+
+12. Safe-Linking also introduces pointer-alignment validation on relevant
+    paths when traversing or retrieving tcache entries.
+```
+
+</details>
+
+
+<details>
+  <summary>Glibc 2.34 - 2.41</summary>
+
+```bash
+==============================================================================================================================
+                                    TCACHE MEMORY MAP AND LINKED LISTS - GLIBC 2.34 TO 2.41
+==============================================================================================================================
+
+    tcache_perthread_struct
+    (Chunk size: 0x290)
+
++--------------------------------+
+| prev_size : 0x0000000000000000 | +0x00
++--------------------------------+
+| size      : 0x0000000000000291 | +0x08
++--------------------------------+
+| counts[64]                     | +0x10
+|  [0] Bin 0x20 : 2              |
+|  [1] Bin 0x30 : 7 (MAX)        |
+|  ...                           |
++--------------------------------+
+| entries[64]                    | +0x90
+|                                |         +--------------------+         +--------------------+
+|                                |         |     prev_size      |         |     prev_size      |
+|                                |         +--------------------+         +--------------------+
+|                                |         |        size        |         |        size        |
+|                                |         +--------------------+         +--------------------+
+|  [0] Bin 0x20 -----------------+-------->|    encoded next    +-------->|    encoded next    +-------> NULL
+|                                |         +--------------------+         +--------------------+
+|                                |         |  key = tcache_key  |         |  key = tcache_key  |
+|                                |         +--------------------+         +--------------------+
+|                                |         Chunk 1                        Chunk 2
+|                                |         (Last freed)                   (Freed earlier)
+|                                |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |     prev_size      |         |     prev_size      |                  |     prev_size      |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |        size        |         |        size        |                  |        size        |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|  [1] Bin 0x30 -----------------+-------->|    encoded next    +-------->|    encoded next    +------> ... ---->|    encoded next    +-------> NULL
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |  key = tcache_key  |         |  key = tcache_key  |                  |  key = tcache_key  |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         Chunk 1                        Chunk 2                                    Chunk 7 (MAX)
+|                                |
+|  ...                           |
+|                                |
+|  [63] Bin 0x410 ---------------+--------> NULL
+|                                |
++--------------------------------+
+
+
+==============================================================================================================================
+NOTES - GLIBC 2.34 TO 2.41
+==============================================================================================================================
+
+1. counts[64]
+   Each element is uint16_t (2 bytes).
+   Total size: 0x80 bytes.
+   Offset: +0x10.
+
+2. entries[64]
+   Each element is an 8-byte pointer.
+   Total size: 0x200 bytes.
+   Offset: +0x90.
+
+3. tcache_perthread_struct
+   User-data size: 0x280 bytes.
+   Chunk size:     0x290 bytes.
+
+   The overall layout remains unchanged.
+
+4. next
+   Still protected by Safe-Linking.
+
+       encoded_next = (address_of_next >> 12) XOR real_next
+
+5. entries[i]
+   Still contains a raw pointer to the list head.
+
+6. key = tcache_key
+   Introduced in glibc 2.34.
+
+   The key field no longer contains the address of tcache_perthread_struct.
+
+   Instead, the field stores a process-wide random value:
+
+       static uintptr_t tcache_key;
+
+7. tcache_entry
+   +0x00 : next (8 bytes, Safe-Linked)
+   +0x08 : key  (8 bytes, tcache_key)
+
+   On x86-64:
+
+       sizeof(tcache_entry) = 0x10
+
+8. Double-free detection
+   The key is used as a preliminary indicator.
+
+   If e->key == tcache_key, glibc performs additional checks by
+   traversing the relevant tcache bin.
+
+   A matching key alone does not prove a double-free.
+
+9. Key cleanup
+   When a chunk is removed from tcache for allocation:
+
+       e->key = 0;
+
+10. Tcache remains LIFO.
+
+11. Default maximum chunks per bin: 7.
+
+12. glibc 2.41
+    calloc() gains a tcache allocation path.
+
+    This affects allocation behavior but does not change either
+    tcache_perthread_struct or tcache_entry memory layout.
+```
+
+</details>
+
+<details>
+  <summary>Glibc 2.42</summary>
+
+```bash
+=================================================================================================================================
+                                         TCACHE MEMORY MAP AND LINKED LISTS - GLIBC 2.42
+=================================================================================================================================
+
+    tcache_perthread_struct
+    (Chunk size: 0x300)
+
++--------------------------------+
+| prev_size : 0x0000000000000000 | +0x00
++--------------------------------+
+| size      : 0x0000000000000301 | +0x08
++--------------------------------+
+| num_slots[76]                  | +0x10
+|                                |
+|  [0]  Bin 0x20 : 5 slots left  |
+|  [1]  Bin 0x30 : 0 slots left  |
+|  ...                           |
+|  [63] Bin 0x410                |
+|                                |
+|  [64] Large Bin : 4 slots left |
+|  [65] Large Bin                |
+|  ...                           |
+|  [75] Large Bin                |
++--------------------------------+
+| entries[76]                    | +0xA8
+|                                |         +--------------------+         +--------------------+
+|                                |         |     prev_size      |         |     prev_size      |
+|                                |         +--------------------+         +--------------------+
+|                                |         |     size: 0x21     |         |     size: 0x21     |
+|                                |         +--------------------+         +--------------------+
+|  [0] Bin 0x20 -----------------+-------->|    encoded next    +-------->|    encoded next    +-------> NULL
+|                                |         +--------------------+         +--------------------+
+|                                |         |  key = tcache_key  |         |  key = tcache_key  |
+|                                |         +--------------------+         +--------------------+
+|                                |         Chunk 1                        Chunk 2
+|                                |         (Last freed)                   (Freed earlier)
+|                                |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |     prev_size      |         |     prev_size      |                  |     prev_size      |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |     size: 0x31     |         |     size: 0x31     |                  |     size: 0x31     |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|  [1] Bin 0x30 -----------------+-------->|    encoded next    +-------->|    encoded next    +------> ... ---->|    encoded next    +-------> NULL
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |  key = tcache_key  |         |  key = tcache_key  |                  |  key = tcache_key  |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         Chunk 1                        Chunk 2                                    Chunk 7 (MAX)
+|                                |
+|  ...                           |
+|                                |
+|  [63] Bin 0x410 ---------------+--------> NULL
+|                                |
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|                                |         |     prev_size      |         |     prev_size      |         |     prev_size      |
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|                                |         |    size: 0x4a1     |         |    size: 0x601     |         |    size: 0x701     |
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|  [64] Large Bin ---------------+-------->|    encoded next    +-------->|    encoded next    +-------->|    encoded next    +-------> NULL
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|                                |         |  key = tcache_key  |         |  key = tcache_key  |         |  key = tcache_key  |
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|                                |         Chunk size: 0x4a0              Chunk size: 0x600              Chunk size: 0x700
+|                                |                         (Same large tcache bin - increasing chunk size)
+|                                |
+|  [65] Large Bin ---------------+--------> NULL
+|                                |
+|  ...                           |
+|                                |
+|  [75] Large Bin ---------------+--------> NULL
+|                                |
++--------------------------------+
+
+
+=================================================================================================================================
+NOTES - GLIBC 2.42
+=================================================================================================================================
+
+1. TCACHE_MAX_BINS
+   Total bins: 76.
+
+   TCACHE_SMALL_BINS = 64
+   TCACHE_LARGE_BINS = 12
+
+   TCACHE_MAX_BINS = 64 + 12 = 76
+
+2. num_slots[76]
+   Replaces counts[].
+
+   Each element is uint16_t (2 bytes).
+   Total size: 76 * 2 = 0x98 bytes.
+   Offset: +0x10.
+
+   num_slots[i] indicates how many additional chunks can be stored.
+
+   Example (default capacity = 7):
+
+       Empty bin:   num_slots[i] = 7
+       2 chunks:    num_slots[i] = 5
+       5 chunks:    num_slots[i] = 2
+       Full bin:    num_slots[i] = 0
+
+   On insertion:
+
+       --tcache->num_slots[tc_idx];
+
+   On removal:
+
+       ++tcache->num_slots[tc_idx];
+
+3. entries[76]
+   Each element is a tcache_entry pointer (8 bytes).
+
+   Total size: 76 * 8 = 0x260 bytes.
+   Offset: +0xA8.
+
+   All list-head pointers remain raw pointers.
+
+4. tcache_perthread_struct
+   num_slots[76]: 0x098 bytes
+   entries[76]:   0x260 bytes
+
+   Struct size:   0x2f8 bytes
+   Chunk size:    0x300 bytes
+
+   Note:
+   The allocated chunk can overlap the following chunk's prev_size field.
+   This is why request2size(0x2f8) produces 0x300 rather than 0x310.
+
+5. Small Tcache Bins
+   64 exact-size bins.
+
+   [0]  = Chunk size 0x20
+   [1]  = Chunk size 0x30
+   ...
+   [63] = Chunk size 0x410
+
+   Small tcache still uses LIFO ordering.
+
+6. Large Tcache Bins
+   12 additional bins.
+
+   [64] - [75]
+
+   Unlike small tcache, a large bin may contain different chunk sizes.
+
+   Example:
+
+       Bin [64]:
+       Chunk 0x4a0 -> Chunk 0x600 -> Chunk 0x700 -> NULL
+
+   The chunks are sorted in increasing chunk-size order.
+
+7. Large bin index
+   Uses logarithmic size classes rather than exact-size classes.
+
+   Relevant function:
+
+       large_csize2tidx(nb)
+
+   Different chunk sizes can produce the same large tcache index.
+
+8. Large tcache insertion
+   Uses:
+
+       tcache_location_large()
+       tcache_put_large()
+
+   An insertion location is selected based on the chunk size.
+
+   Therefore, large tcache is NOT a simple LIFO list.
+
+9. Large tcache allocation
+   Uses:
+
+       tcache_get_large()
+
+   In glibc 2.42, this path may select a chunk whose size is
+   greater than or equal to the requested normalized chunk size.
+
+   This behavior is corrected in glibc 2.43.
+
+10. Default maximum chunks per bin: 7.
+
+11. Large tcache availability
+    Large tcache is not enabled by default for large requests.
+
+    The default maximum cached allocation remains around 1 KiB.
+
+    To cache larger chunks, glibc.malloc.tcache_max must be increased.
+
+    Large-tcache support extends the configurable limit up to 4 MiB.
+
+    The large-bin example in the diagram assumes an appropriately
+    increased tcache_max.
+
+12. next
+    Still protected by Safe-Linking.
+
+        encoded_next = (address_of_next >> 12) XOR real_next
+
+    This applies to both small and large tcache entries.
+
+13. key
+    Still uses the process-wide tcache_key value.
+
+14. Double-free verification
+    Starting in glibc 2.42, suspicious double-free verification
+    traverses all tcache bins instead of only the size-corresponding bin.
+
+    This helps detect a chunk that was already cached but whose
+    size metadata was modified before another free().
+
+15. tcache_entry layout
+    +0x00 : next (8 bytes, Safe-Linked)
+    +0x08 : key  (8 bytes, tcache_key)
+
+    The entry layout itself remains unchanged.
+```
+
+</details>
+
+<details>
+  <summary>Glibc 2.43</summary>
+
+```bash
+=================================================================================================================================
+                                         TCACHE MEMORY MAP AND LINKED LISTS - GLIBC 2.43
+=================================================================================================================================
+
+    tcache_perthread_struct
+    (Chunk size: 0x300 - when initialized)
+
++--------------------------------+
+| prev_size : 0x0000000000000000 | +0x00
++--------------------------------+
+| size      : 0x0000000000000301 | +0x08
++--------------------------------+
+| num_slots[76]                  | +0x10
+|                                |
+|  [0]  Bin 0x20 : 14 slots left |
+|  [1]  Bin 0x30 : 0 slots left  |
+|  ...                           |
+|  [63] Bin 0x410                |
+|                                |
+|  [64] Large Bin                |
+|  ...                           |
+|  [75] Large Bin                |
++--------------------------------+
+| entries[76]                    | +0xA8
+|                                |         +--------------------+         +--------------------+
+|                                |         |     prev_size      |         |     prev_size      |
+|                                |         +--------------------+         +--------------------+
+|                                |         |     size: 0x21     |         |     size: 0x21     |
+|                                |         +--------------------+         +--------------------+
+|  [0] Bin 0x20 -----------------+-------->|    encoded next    +-------->|    encoded next    +-------> NULL
+|                                |         +--------------------+         +--------------------+
+|                                |         |  key = tcache_key  |         |  key = tcache_key  |
+|                                |         +--------------------+         +--------------------+
+|                                |         Chunk 1                        Chunk 2
+|                                |         (Last freed)                   (Freed earlier)
+|                                |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |     prev_size      |         |     prev_size      |                  |     prev_size      |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |     size: 0x31     |         |     size: 0x31     |                  |     size: 0x31     |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|  [1] Bin 0x30 -----------------+-------->|    encoded next    +-------->|    encoded next    +------> ... ---->|    encoded next    +-------> NULL
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |  key = tcache_key  |         |  key = tcache_key  |                  |  key = tcache_key  |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         Chunk 1                        Chunk 2                                    Chunk 16 (MAX)
+|                                |
+|  ...                           |
+|                                |
+|  [63] Bin 0x410 ---------------+--------> NULL
+|                                |
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|                                |         |     prev_size      |         |     prev_size      |         |     prev_size      |
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|                                |         |    size: 0x4a1     |         |    size: 0x601     |         |    size: 0x701     |
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|  [64] Large Bin ---------------+-------->|    encoded next    +-------->|    encoded next    +-------->|    encoded next    +-------> NULL
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|                                |         |  key = tcache_key  |         |  key = tcache_key  |         |  key = tcache_key  |
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|                                |         Chunk size: 0x4a0              Chunk size: 0x600              Chunk size: 0x700
+|                                |                          (Ordered by increasing chunk size)
+|                                |
+|  [65] Large Bin ---------------+--------> NULL
+|                                |
+|  ...                           |
+|                                |
+|  [75] Large Bin ---------------+--------> NULL
+|                                |
++--------------------------------+
+
+
+=================================================================================================================================
+NOTES - GLIBC 2.43
+=================================================================================================================================
+
+1. TCACHE_MAX_BINS
+   Total bins: 76.
+
+   64 small tcache bins.
+   12 large tcache bins.
+
+2. num_slots[76]
+   Each element is uint16_t (2 bytes).
+   Total size: 0x98 bytes.
+   Offset: +0x10.
+
+   The counter still represents remaining capacity.
+
+3. entries[76]
+   Each element is an 8-byte pointer.
+   Total size: 0x260 bytes.
+   Offset: +0xA8.
+
+4. tcache_perthread_struct
+   Struct size: 0x2f8 bytes.
+   Chunk size:  0x300 bytes.
+
+   No structural size change compared to glibc 2.42.
+
+5. Default tcache capacity
+   Increased from 7 to 16 chunks per bin.
+
+       glibc 2.42: TCACHE_FILL_COUNT = 7
+       glibc 2.43: TCACHE_FILL_COUNT = 16
+
+   Example:
+
+       Empty bin:   num_slots[i] = 16
+       2 chunks:    num_slots[i] = 14
+       7 chunks:    num_slots[i] = 9
+       Full bin:    num_slots[i] = 0
+
+6. Fastbins removed
+   glibc 2.43 removes the fastbin infrastructure.
+
+   Consequently, chunks that cannot enter tcache are handled
+   through the remaining arena allocation/free mechanisms.
+
+   This changes free() behavior for small chunks.
+
+7. Small tcache
+   Still uses LIFO ordering.
+
+   Most recently inserted chunk becomes the head.
+
+8. Large tcache
+   Still uses size-ordered linked lists.
+
+   Multiple sizes can belong to the same large tcache bin.
+
+9. Exact-size matching
+   The glibc 2.42 large-tcache allocation behavior is corrected.
+
+   In glibc 2.43:
+
+       requested chunk size == cached chunk size
+
+   is required for a normal large-tcache allocation hit.
+
+   A larger chunk in the same bin is not automatically returned.
+
+10. Safe-Linking
+    Still protects next pointers.
+
+11. key
+    Still stores tcache_key.
+
+12. Double-free verification
+    Still checks all tcache bins when the key indicates
+    a potentially duplicated tcache entry.
+
+13. Lazy tcache initialization
+    glibc no longer necessarily allocates the actual
+    tcache_perthread_struct before the first user allocation.
+
+    Initialization can be delayed until an allocator path needs it.
+
+14. __tcache_dummy
+    Introduced to represent inactive and disabled tcache states.
+
+    The thread-local tcache pointer is no longer normally NULL.
+
+    It points to either:
+
+        __tcache_dummy.inactive
+        __tcache_dummy.disabled
+        Actual tcache_perthread_struct
+
+15. Metadata location
+    The actual tcache metadata chunk is not guaranteed to be
+    the first chunk allocated on the heap.
+
+    Therefore, the conventional glibc 2.31 heap layout cannot
+    be assumed for glibc 2.43.
+```
+
+</details>
+
+<details>
+  <summary>Glibc 2.44</summary>
+
+```bash
+=================================================================================================================================
+                                         TCACHE MEMORY MAP AND LINKED LISTS - GLIBC 2.44
+=================================================================================================================================
+
+    tcache_perthread_struct
+    (Chunk size: 0x300 - when initialized)
+
++--------------------------------+
+| prev_size : 0x0000000000000000 | +0x00
++--------------------------------+
+| size      : 0x0000000000000301 | +0x08
++--------------------------------+
+| num_slots[76]                  | +0x10
+|                                |
+|  [0]  Bin 0x20 : 14 slots left |
+|  [1]  Bin 0x30 : 0 slots left  |
+|  ...                           |
+|  [63] Bin 0x410                |
+|                                |
+|  [64] Large Bin                |
+|  ...                           |
+|  [75] Large Bin                |
++--------------------------------+
+| entries[76]                    | +0xA8
+|                                |         +--------------------+         +--------------------+
+|                                |         |     prev_size      |         |     prev_size      |
+|                                |         +--------------------+         +--------------------+
+|                                |         |     size: 0x21     |         |     size: 0x21     |
+|                                |         +--------------------+         +--------------------+
+|  [0] Bin 0x20 -----------------+-------->|    encoded next    +-------->|    encoded next    +-------> NULL
+|                                |         +--------------------+         +--------------------+
+|                                |         |  key = tcache_key  |         |  key = tcache_key  |
+|                                |         +--------------------+         +--------------------+
+|                                |         Chunk 1                        Chunk 2
+|                                |         (Last freed)                   (Freed earlier)
+|                                |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |     prev_size      |         |     prev_size      |                  |     prev_size      |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |     size: 0x31     |         |     size: 0x31     |                  |     size: 0x31     |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|  [1] Bin 0x30 -----------------+-------->|    encoded next    +-------->|    encoded next    +------> ... ---->|    encoded next     +-------> NULL
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         |  key = tcache_key  |         |  key = tcache_key  |                  |  key = tcache_key  |
+|                                |         +--------------------+         +--------------------+                  +--------------------+
+|                                |         Chunk 1                        Chunk 2                                    Chunk 16 (MAX)
+|                                |
+|  ...                           |
+|                                |
+|  [63] Bin 0x410 ---------------+--------> NULL
+|                                |
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|                                |         |     prev_size      |         |     prev_size      |         |     prev_size      |
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|                                |         |    size: 0x4a1     |         |    size: 0x601     |         |    size: 0x701     |
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|  [64] Large Bin ---------------+-------->|    encoded next    +-------->|    encoded next    +-------->|    encoded next    +-------> NULL
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|                                |         |  key = tcache_key  |         |  key = tcache_key  |         |  key = tcache_key  |
+|                                |         +--------------------+         +--------------------+         +--------------------+
+|                                |         Chunk size: 0x4a0              Chunk size: 0x600              Chunk size: 0x700
+|                                |                          (Ordered by increasing chunk size)
+|                                |
+|  [65] Large Bin ---------------+--------> NULL
+|                                |
+|  ...                           |
+|                                |
+|  [75] Large Bin ---------------+--------> NULL
+|                                |
++--------------------------------+
+
+
+=================================================================================================================================
+NOTES - GLIBC 2.44
+=================================================================================================================================
+
+1. TCACHE_MAX_BINS
+   76 total bins.
+
+   Small bins: 64
+   Large bins: 12
+
+2. num_slots[76]
+   Each element is uint16_t (2 bytes).
+   Total size: 0x98 bytes.
+   Offset: +0x10.
+
+3. entries[76]
+   Each element is an 8-byte pointer.
+   Total size: 0x260 bytes.
+   Offset: +0xA8.
+
+4. tcache_perthread_struct
+   Struct size: 0x2f8 bytes.
+   Chunk size:  0x300 bytes.
+
+5. Default maximum chunks per bin: 16.
+
+6. Small tcache
+   64 exact-size bins.
+   LIFO ordering.
+
+7. Large tcache
+   12 logarithmic size-class bins.
+   Chunks sorted by increasing size within each bin.
+
+8. Large tcache allocation
+   Exact normalized chunk-size matching is required.
+
+9. Safe-Linking
+   All tcache_entry->next pointers remain encoded.
+
+10. entries[i]
+    Still stores a raw head pointer.
+
+11. key
+    Still uses the process-wide tcache_key.
+
+12. Double-free verification
+    Continues to inspect all tcache bins when a suspicious key matches.
+
+13. Lazy initialization
+    The tcache pointer can reference __tcache_dummy.inactive,
+    __tcache_dummy.disabled or an allocated tcache_perthread_struct.
+
+14. Fastbins
+    Remain removed, as in glibc 2.43.
+
+15. Unsorted bin interaction
+    Unused tcache-related processing during unsorted-bin scanning
+    is removed.
+
+    The obsolete tcache_unsorted_limit tunable is also removed.
+
+    This affects allocation-flow behavior, not the metadata layout.
+
+16. tcache_entry layout
+    +0x00 : next (8 bytes, Safe-Linked)
+    +0x08 : key  (8 bytes, tcache_key)
 ```
 
 </details>
