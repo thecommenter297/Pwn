@@ -1308,3 +1308,632 @@ NOTES - GLIBC 2.44
 ```
 
 </details>
+
+## Fastbins
+
+### Fastbins
+
+<details>
+<summary>Glibc 2.23 - 2.25</summary>
+
+```text
+  malloc_state (Arena)                 Heap memory
+  ====================                 ===========
+
+  +-------------------------+
+  | mutex                   |
+  | flags                   |
+  +-------------------------+
+  | fastbinsY[10]           |
+  +-------------------------+       Chunk A               Chunk B
+  |                         |     +----------------+    +----------------+
+  | [0] Bin 0x20 ---------------->| prev_size      | +->| prev_size      |
+  |     (0 - 24 bytes)      |     +----------------+ |  +----------------+
+  |                         |     | size = 0x21    | |  | size = 0x21    |
+  |                         |     +----------------+ |  +----------------+
+  |                         |     | fd             |-+  | fd             |---> NULL
+  |                         |     +----------------+    +----------------+
+  |                         |     | Remaining data |    | Remaining data |
+  |                         |     +----------------+    +----------------+
+  |                         |       Last freed          Freed earlier
+  |                         |
+  |                         |       Chunk C               Chunk D
+  |                         |     +----------------+    +----------------+
+  | [1] Bin 0x30 ---------------->| prev_size      | +->| prev_size      |
+  |     (25 - 40 bytes)     |     +----------------+ |  +----------------+
+  |                         |     | size = 0x31    | |  | size = 0x31    |
+  |                         |     +----------------+ |  +----------------+
+  |                         |     | fd             |-+  | fd             |---> NULL
+  |                         |     +----------------+    +----------------+
+  |                         |     | Remaining data |    | Remaining data |
+  |                         |     +----------------+    +----------------+
+  |                         |
+  | [2] Bin 0x40 ----------------> NULL
+  |     (41 - 56 bytes)     |
+  |                         |
+  | [3] Bin 0x50 ----------------> NULL
+  |     (57 - 72 bytes)     |
+  |                         |
+  | [4] Bin 0x60 ----------------> NULL
+  |     (73 - 88 bytes)     |
+  |                         |
+  | [5] Bin 0x70 ----------------> NULL
+  |     (89 - 104 bytes)    |
+  |                         |
+  | [6] Bin 0x80 ----------------> NULL
+  |     (105 - 120 bytes)   |
+  |-------------------------| <--- Default limit: 0x80
+  |                         |
+  | [7] Bin 0x90 ----------------> NULL
+  |     (121 - 136 bytes)   |
+  |                         |
+  | [8] Bin 0xa0 ----------------> NULL
+  |     (137 - 152 bytes)   |
+  |-------------------------| <--- Maximum limit: 0xa0
+  |                         |
+  | [9] Bin 0xb0 ----------------> NULL
+  |     (Unused slot)       |
+  +-------------------------+
+  | top                     |
+  | last_remainder          |
+  | bins[254]               |
+  | ...                     |
+  +-------------------------+
+
+
+  Global variable (outside Arena)
+
+  +-------------------------+
+  | global_max_fast = 0x80  |  8 bytes
+  +-------------------------+
+```
+
+- Singly linked list.
+- LIFO (Last In, First Out).
+- `fd` stores a raw chunk pointer.
+- No Tcache.
+- No Safe-Linking.
+- No fixed limit on the number of chunks per bin.
+- Consolidation is deferred until `malloc_consolidate()`.
+- `fastbinsY` offset: `0x08`.
+
+</details>
+
+
+<details>
+<summary>Glibc 2.26</summary>
+
+```text
+  malloc_state (Arena)                 Heap memory
+  ====================                 ===========
+
+  +-------------------------+
+  | mutex                   |
+  | flags                   |
+  +-------------------------+
+  | fastbinsY[10]           |
+  +-------------------------+       Chunk A               Chunk B
+  |                         |     +----------------+    +----------------+
+  | [0] Bin 0x20 ---------------->| prev_size      | +->| prev_size      |
+  |     (0 - 24 bytes)      |     +----------------+ |  +----------------+
+  |                         |     | size = 0x21    | |  | size = 0x21    |
+  |                         |     +----------------+ |  +----------------+
+  |                         |     | fd             |-+  | fd             |---> NULL
+  |                         |     +----------------+    +----------------+
+  |                         |     | Remaining data |    | Remaining data |
+  |                         |     +----------------+    +----------------+
+  |                         |
+  |                         |       Chunk C               Chunk D
+  |                         |     +----------------+    +----------------+
+  | [1] Bin 0x30 ---------------->| prev_size      | +->| prev_size      |
+  |     (25 - 40 bytes)     |     +----------------+ |  +----------------+
+  |                         |     | size = 0x31    | |  | size = 0x31    |
+  |                         |     +----------------+ |  +----------------+
+  |                         |     | fd             |-+  | fd             |---> NULL
+  |                         |     +----------------+    +----------------+
+  |                         |     | Remaining data |    | Remaining data |
+  |                         |     +----------------+    +----------------+
+  |                         |
+  | [2] Bin 0x40 ----------------> NULL
+  |     (41 - 56 bytes)     |
+  |                         |
+  | [3] Bin 0x50 ----------------> NULL
+  |     (57 - 72 bytes)     |
+  |                         |
+  | [4] Bin 0x60 ----------------> NULL
+  |     (73 - 88 bytes)     |
+  |                         |
+  | [5] Bin 0x70 ----------------> NULL
+  |     (89 - 104 bytes)    |
+  |                         |
+  | [6] Bin 0x80 ----------------> NULL
+  |     (105 - 120 bytes)   |
+  |-------------------------| <--- Default limit: 0x80
+  |                         |
+  | [7] Bin 0x90 ----------------> NULL
+  |     (121 - 136 bytes)   |
+  |                         |
+  | [8] Bin 0xa0 ----------------> NULL
+  |     (137 - 152 bytes)   |
+  |-------------------------| <--- Maximum limit: 0xa0
+  |                         |
+  | [9] Bin 0xb0 ----------------> NULL
+  |     (Unused slot)       |
+  +-------------------------+
+  | top                     |
+  | last_remainder          |
+  | bins[254]               |
+  | ...                     |
+  +-------------------------+
+
+
+  Global variable (outside Arena)
+
+  +-------------------------+
+  | global_max_fast = 0x80  |  8 bytes
+  +-------------------------+
+```
+
+**Changes: Tcache introduction**
+
+```text
+  free(chunk)
+       |
+       v
+  Tcache eligible and has space?
+       |
+       +--- YES ---> Tcache
+       |
+       NO
+       |
+       v
+  Fastbin eligible?
+       |
+       +--- YES ---> Fastbin
+       |
+       NO
+       |
+       v
+  Normal free path
+```
+
+- Fastbin structure remains unchanged.
+- Tcache is introduced.
+- Eligible chunks are cached in Tcache first.
+- Fastbins belong to an Arena.
+- Tcache belongs to a thread.
+- `fastbinsY` offset: `0x08`.
+
+</details>
+
+
+<details>
+<summary>Glibc 2.27 - 2.31</summary>
+
+```text
+  malloc_state (Arena)                 Heap memory
+  ====================                 ===========
+
+  +-------------------------+
+  | mutex                   | +0x00
+  | flags                   | +0x04
+  +-------------------------+
+  | have_fastchunks         | +0x08  <--- New field
+  | padding                 | +0x0c
+  +-------------------------+
+  | fastbinsY[10]           | +0x10
+  +-------------------------+       Chunk A               Chunk B
+  |                         |     +----------------+    +----------------+
+  | [0] Bin 0x20 ---------------->| prev_size      | +->| prev_size      |
+  |     (0 - 24 bytes)      |     +----------------+ |  +----------------+
+  |                         |     | size = 0x21    | |  | size = 0x21    |
+  |                         |     +----------------+ |  +----------------+
+  |                         |     | fd             |-+  | fd             |---> NULL
+  |                         |     +----------------+    +----------------+
+  |                         |     | Remaining data |    | Remaining data |
+  |                         |     +----------------+    +----------------+
+  |                         |
+  |                         |       Chunk C               Chunk D
+  |                         |     +----------------+    +----------------+
+  | [1] Bin 0x30 ---------------->| prev_size      | +->| prev_size      |
+  |     (25 - 40 bytes)     |     +----------------+ |  +----------------+
+  |                         |     | size = 0x31    | |  | size = 0x31    |
+  |                         |     +----------------+ |  +----------------+
+  |                         |     | fd             |-+  | fd             |---> NULL
+  |                         |     +----------------+    +----------------+
+  |                         |     | Remaining data |    | Remaining data |
+  |                         |     +----------------+    +----------------+
+  |                         |
+  | [2] Bin 0x40 ----------------> NULL
+  |     (41 - 56 bytes)     |
+  |                         |
+  | [3] Bin 0x50 ----------------> NULL
+  |     (57 - 72 bytes)     |
+  |                         |
+  | [4] Bin 0x60 ----------------> NULL
+  |     (73 - 88 bytes)     |
+  |                         |
+  | [5] Bin 0x70 ----------------> NULL
+  |     (89 - 104 bytes)    |
+  |                         |
+  | [6] Bin 0x80 ----------------> NULL
+  |     (105 - 120 bytes)   |
+  |-------------------------| <--- Default limit: 0x80
+  |                         |
+  | [7] Bin 0x90 ----------------> NULL
+  |     (121 - 136 bytes)   |
+  |                         |
+  | [8] Bin 0xa0 ----------------> NULL
+  |     (137 - 152 bytes)   |
+  |-------------------------| <--- Maximum limit: 0xa0
+  |                         |
+  | [9] Bin 0xb0 ----------------> NULL
+  |     (Unused slot)       |
+  +-------------------------+
+  | top                     | +0x60
+  | last_remainder          | +0x68
+  | bins[254]               | +0x70
+  | ...                     |
+  +-------------------------+
+
+
+  Global variable (outside Arena)
+
+  +-------------------------+
+  | global_max_fast = 0x80  |  8 bytes
+  +-------------------------+
+```
+
+**Changes: have_fastchunks**
+
+```text
+  Arena initialization
+           |
+           v
+  have_fastchunks = 0
+           |
+           | Insert into Fastbin
+           v
+  have_fastchunks = 1
+           |
+           | malloc_consolidate()
+           v
+  have_fastchunks = 0
+```
+
+- `have_fastchunks` becomes a separate 4-byte field.
+- Previously, Fastbin state was represented in `flags`.
+- `have_fastchunks` is an approximate state indicator, not a counter.
+- Arena contains 4 bytes of alignment padding.
+- `fastbinsY` offset changes from `0x08` to `0x10`.
+- Raw `fd` pointers are still used.
+- No Safe-Linking.
+
+</details>
+
+
+<details>
+<summary>Glibc 2.32 - 2.36</summary>
+
+```text
+  malloc_state (Arena)                 Heap memory
+  ====================                 ===========
+
+  +-------------------------+
+  | mutex                   | +0x00
+  | flags                   | +0x04
+  +-------------------------+
+  | have_fastchunks         | +0x08
+  | padding                 | +0x0c
+  +-------------------------+
+  | fastbinsY[10]           | +0x10
+  +-------------------------+       Chunk A               Chunk B
+  |                         |     +----------------+    +----------------+
+  | [0] Bin 0x20 ---------------->| prev_size      | .->| prev_size      |
+  |     (0 - 24 bytes)      |     +----------------+ :  +----------------+
+  |                         |     | size = 0x21    | :  | size = 0x21    |
+  |                         |     +----------------+ :  +----------------+
+  |                         |     | Encoded fd     |.'  | Encoded fd     |...> NULL
+  |                         |     +----------------+    +----------------+
+  |                         |     | Remaining data |    | Remaining data |
+  |                         |     +----------------+    +----------------+
+  |                         |
+  |                         |       Chunk C               Chunk D
+  |                         |     +----------------+    +----------------+
+  | [1] Bin 0x30 ---------------->| prev_size      | .->| prev_size      |
+  |     (25 - 40 bytes)     |     +----------------+ :  +----------------+
+  |                         |     | size = 0x31    | :  | size = 0x31    |
+  |                         |     +----------------+ :  +----------------+
+  |                         |     | Encoded fd     |.'  | Encoded fd     |...> NULL
+  |                         |     +----------------+    +----------------+
+  |                         |     | Remaining data |    | Remaining data |
+  |                         |     +----------------+    +----------------+
+  |                         |
+  | [2] Bin 0x40 ----------------> NULL
+  |     (41 - 56 bytes)     |
+  |                         |
+  | [3] Bin 0x50 ----------------> NULL
+  |     (57 - 72 bytes)     |
+  |                         |
+  | [4] Bin 0x60 ----------------> NULL
+  |     (73 - 88 bytes)     |
+  |                         |
+  | [5] Bin 0x70 ----------------> NULL
+  |     (89 - 104 bytes)    |
+  |                         |
+  | [6] Bin 0x80 ----------------> NULL
+  |     (105 - 120 bytes)   |
+  |-------------------------| <--- Default limit: 0x80
+  |                         |
+  | [7] Bin 0x90 ----------------> NULL
+  |     (121 - 136 bytes)   |
+  |                         |
+  | [8] Bin 0xa0 ----------------> NULL
+  |     (137 - 152 bytes)   |
+  |-------------------------| <--- Maximum limit: 0xa0
+  |                         |
+  | [9] Bin 0xb0 ----------------> NULL
+  |     (Unused slot)       |
+  +-------------------------+
+  | top                     | +0x60
+  | last_remainder          | +0x68
+  | bins[254]               | +0x70
+  | ...                     |
+  +-------------------------+
+
+
+  Global variable (outside Arena)
+
+  +-------------------------+
+  | global_max_fast = 0x80  |  8 bytes
+  +-------------------------+
+
+
+  Legend:
+  ----> Raw pointer
+  ....> Decoded pointer
+```
+
+**Changes: Safe-Linking**
+
+```text
+  Before Glibc 2.32
+
+  fastbinsY[0] ----> [ A ] ----> [ B ] ----> NULL
+
+
+  Since Glibc 2.32
+
+  fastbinsY[0] ----> [ A ] ....> [ B ] ....> NULL
+                       |           |
+                       v           v
+                   Encoded fd   Encoded fd
+```
+
+- Safe-Linking is introduced.
+- `fd` stores an encoded pointer.
+- Arena head pointers remain raw pointers.
+- The last chunk contains an encoded NULL pointer.
+- Additional alignment checks are introduced.
+- Physical chunk layout remains unchanged.
+- `fastbinsY` offset: `0x10`.
+
+</details>
+
+
+<details>
+<summary>Glibc 2.37 - 2.42</summary>
+
+```text
+  malloc_state (Arena)                 Heap memory
+  ====================                 ===========
+
+  +-------------------------+
+  | mutex                   | +0x00
+  | flags                   | +0x04
+  +-------------------------+
+  | have_fastchunks         | +0x08
+  | padding                 | +0x0c
+  +-------------------------+
+  | fastbinsY[10]           | +0x10
+  +-------------------------+       Chunk A               Chunk B
+  |                         |     +----------------+    +----------------+
+  | [0] Bin 0x20 ---------------->| prev_size      | .->| prev_size      |
+  |     (0 - 24 bytes)      |     +----------------+ :  +----------------+
+  |                         |     | size = 0x21    | :  | size = 0x21    |
+  |                         |     +----------------+ :  +----------------+
+  |                         |     | Encoded fd     |.'  | Encoded fd     |...> NULL
+  |                         |     +----------------+    +----------------+
+  |                         |     | Remaining data |    | Remaining data |
+  |                         |     +----------------+    +----------------+
+  |                         |
+  |                         |       Chunk C               Chunk D
+  |                         |     +----------------+    +----------------+
+  | [1] Bin 0x30 ---------------->| prev_size      | .->| prev_size      |
+  |     (25 - 40 bytes)     |     +----------------+ :  +----------------+
+  |                         |     | size = 0x31    | :  | size = 0x31    |
+  |                         |     +----------------+ :  +----------------+
+  |                         |     | Encoded fd     |.'  | Encoded fd     |...> NULL
+  |                         |     +----------------+    +----------------+
+  |                         |     | Remaining data |    | Remaining data |
+  |                         |     +----------------+    +----------------+
+  |                         |
+  | [2] Bin 0x40 ----------------> NULL
+  |     (41 - 56 bytes)     |
+  |                         |
+  | [3] Bin 0x50 ----------------> NULL
+  |     (57 - 72 bytes)     |
+  |                         |
+  | [4] Bin 0x60 ----------------> NULL
+  |     (73 - 88 bytes)     |
+  |                         |
+  | [5] Bin 0x70 ----------------> NULL
+  |     (89 - 104 bytes)    |
+  |                         |
+  | [6] Bin 0x80 ----------------> NULL
+  |     (105 - 120 bytes)   |
+  |-------------------------| <--- Default limit: 0x80
+  |                         |
+  | [7] Bin 0x90 ----------------> NULL
+  |     (121 - 136 bytes)   |
+  |                         |
+  | [8] Bin 0xa0 ----------------> NULL
+  |     (137 - 152 bytes)   |
+  |-------------------------| <--- Maximum limit: 0xa0
+  |                         |
+  | [9] Bin 0xb0 ----------------> NULL
+  |     (Unused slot)       |
+  +-------------------------+
+  | top                     | +0x60
+  | last_remainder          | +0x68
+  | bins[254]               | +0x70
+  | ...                     |
+  +-------------------------+
+
+
+  Global variable (outside Arena)
+
+  +------+
+  | 0x80 | <--- global_max_fast (uint8_t)
+  +------+
+   1 byte
+
+
+  Legend:
+  ----> Raw pointer
+  ....> Decoded pointer
+```
+
+**Changes: global_max_fast**
+
+```text
+  Glibc <= 2.36
+  INTERNAL_SIZE_T global_max_fast
+
+  +------+------+------+------+------+------+------+------+
+  | 0x80 | 0x00 | 0x00 | 0x00 | 0x00 | 0x00 | 0x00 | 0x00 |
+  +------+------+------+------+------+------+------+------+
+  |                                                       |
+  +---------------------- 8 bytes ------------------------+
+
+
+  Glibc >= 2.37
+  uint8_t global_max_fast
+
+  +------+
+  | 0x80 |
+  +------+
+   1 byte
+```
+
+- `global_max_fast` changes from 8 bytes to 1 byte.
+- Default limit remains `0x80`.
+- Maximum configurable chunk-size limit remains `0xa0`.
+- Fastbin structure remains unchanged.
+- Safe-Linking remains enabled.
+- Glibc 2.42 expands Tcache but retains Fastbins.
+- Glibc 2.42 is the last version containing Fastbins.
+
+</details>
+
+
+<details>
+<summary>Glibc 2.43 - 2.44</summary>
+
+**Fastbins removed since Glibc 2.43.**
+
+```text
+       Glibc 2.42                    Glibc 2.43+
+       ==========                    ===========
+
+       malloc_state                  malloc_state
+
+       +-------------------+         +-------------------+
+ 0x00  | mutex             |   0x00  | mutex             |
+       +-------------------+         +-------------------+
+ 0x04  | flags             |   0x04  | flags             |
+       +-------------------+         +-------------------+
+ 0x08  | have_fastchunks   |   0x08  | top               |
+       +-------------------+         +-------------------+
+ 0x0c  | padding           |   0x10  | last_remainder    |
+       +-------------------+         +-------------------+
+ 0x10  | fastbinsY[0]      |   0x18  | bins[0]           |
+       +-------------------+         +-------------------+
+ 0x18  | fastbinsY[1]      |         | bins[1]           |
+       +-------------------+         +-------------------+
+       | ...               |         | ...               |
+       +-------------------+         +-------------------+
+ 0x58  | fastbinsY[9]      |
+       +-------------------+
+ 0x60  | top               |
+       +-------------------+
+ 0x68  | last_remainder    |
+       +-------------------+
+ 0x70  | bins[0]           |
+       +-------------------+
+       | ...               |
+       +-------------------+
+```
+
+**Removed components**
+
+```text
+  malloc_state
+      |
+      +-- have_fastchunks       [REMOVED]
+      |
+      +-- fastbinsY[10]         [REMOVED]
+
+
+  Global variables
+      |
+      +-- global_max_fast       [REMOVED]
+
+
+  Functions and macros
+      |
+      +-- malloc_consolidate()  [REMOVED]
+      |
+      +-- fastbin_index()       [REMOVED]
+      |
+      +-- get_max_fast()        [REMOVED]
+      |
+      +-- set_max_fast()        [REMOVED]
+      |
+      +-- NFASTBINS             [REMOVED]
+```
+
+**Free path (simplified, non-mmapped chunks)**
+
+```text
+  Glibc <= 2.42
+  =============
+
+  free()
+     |
+     +---> Tcache
+     |
+     +---> Fastbin
+     |
+     +---> Normal free path
+
+
+  Glibc >= 2.43
+  =============
+
+  free()
+     |
+     +---> Tcache
+     |
+     +---> Normal free path
+              |
+              +---> Consolidation when applicable
+              |
+              +---> Regular bins / Top chunk
+```
+
+- Fastbins are completely removed.
+- Fastbin-specific deferred consolidation is removed.
+- Tcache continues to use Safe-Linking.
+
+</details>
