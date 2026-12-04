@@ -2230,3 +2230,866 @@ all special cases.
 - The three cases represent independent states of the same bin.
 
 </details>
+
+
+<details>
+<summary>Glibc 2.26</summary>
+
+#### Case 1: Empty Unsorted Bin
+
+```text
+        malloc_state (Arena)                      Heap memory
+        ====================                      ===========
+
+        +--------------------------------+
+        | +0x000 mutex                   |
+        +--------------------------------+
+        | +0x004 flags                   |
+        +--------------------------------+
+        | +0x008 fastbinsY[10]           |
+        +--------------------------------+
+  +---->| +0x058 top [U]                 |<--+
+  |     +--------------------------------+   |
+  |     | +0x060 last_remainder          |   |    No free chunks in bin
+  |     +================================+   |
+  |     | +0x068 bins[0]: fd = U         |---+
+  |     +--------------------------------+
+  +-----| +0x070 bins[1]: bk = U         |
+        +================================+
+        | +0x078 bins[2]                 |
+        | +0x080 bins[3]                 |
+        |                                |
+        |           Smallbins            |
+        |               ...              |
+        |                                |
+        |           Largebins            |
+        |               ...              |
+        |                                |
+        | +0x850 bins[253]               |
+        +--------------------------------+
+        | +0x858 binmap[4]               |
+        +--------------------------------+
+        | +0x868 next                    |
+        +--------------------------------+
+        | +0x870 next_free               |
+        +--------------------------------+
+        | +0x878 attached_threads        |
+        +--------------------------------+
+        | +0x880 system_mem              |
+        +--------------------------------+
+        | +0x888 max_system_mem          |
+        +--------------------------------+
+```
+
+- `U->fd = U`
+- `U->bk = U`
+- Both pointers refer to the sentinel.
+- An empty Unsorted Bin does not use NULL pointers.
+- The presence of Tcache does not change the empty-bin representation.
+- An empty Unsorted Bin does not imply that Tcache, Fastbins or other bins are empty.
+
+#### Case 2: One free chunk in Unsorted Bin
+
+```text
+    +---------------------------------------------------------------------------------+
+    |                                                                                 |
+    |   malloc_state (Arena)                       Heap memory                        |
+    |   ====================                       ===========                        |
+    |                                                                                 |
+    |   +--------------------------------+                                            |
+    |   | +0x000 mutex                   |                                            |
+    |   | +0x004 flags                   |         Chunk A (0x110)                    |
+    |   +--------------------------------+         First / Last                       |
+    |   | +0x008 fastbinsY[10]           |                                            |
+    |   +--------------------------------+         +----------------------------+     |
+    +-->| +0x058 top [U]                 |<-+  +-->| +0x00 prev_size [A]        |<-+  |
+        +--------------------------------+  |  |   +----------------------------+  |  |
+        | +0x060 last_remainder          |  |  |   | +0x08 size = 0x111         |  |  |
+        +================================+  |  |   +============================+  |  |
+        | +0x068 bins[0]: fd = A         |--x--+   | +0x10 fd = U               |--x--+
+        +--------------------------------+  |      +----------------------------+  |
+ +------| +0x070 bins[1]: bk = A         |  +------| +0x18 bk = U               |  |
+ |      +================================+         +----------------------------+  |
+ |      | +0x078 bins[2]                 |         | +0x20                      |  |
+ |      | +0x080 bins[3]                 |         |                            |  |
+ |      |                                |         |                            |  |
+ |      |           Smallbins            |         |      Remaining data        |  |
+ |      |               ...              |         |                            |  |
+ |      |                                |         |            ...             |  |
+ |      |           Largebins            |         |                            |  |
+ |      |               ...              |         +============================+  |
+ |      |                                |         | +0x110 prev_size = 0x110   |  |
+ |      | +0x850 bins[253]               |         +----------------------------+  |
+ |      +--------------------------------+         | +0x118 size (P = 0)        |  |
+ |      | +0x858 binmap[4]               |         +----------------------------+  |
+ |      +--------------------------------+         |                            |  |
+ |      | +0x868 next                    |         |          User data         |  |
+ |      +--------------------------------+         |             ...            |  |
+ |      | +0x870 next_free               |         +----------------------------+  |
+ |      +--------------------------------+           Next physical chunk           |
+ |      | +0x878 attached_threads        |                                         |
+ |      +--------------------------------+                                         |
+ |      | +0x880 system_mem              |                                         |
+ |      +--------------------------------+                                         |
+ |      | +0x888 max_system_mem          |                                         |
+ |      +--------------------------------+                                         |
+ |                                                                                 |
+ +---------------------------------------------------------------------------------+
+```
+
+- `U->fd = A`
+- `U->bk = A`
+- `A->fd = U`
+- `A->bk = U`
+- Chunk A is both the first and the last chunk.
+- The next physical chunk records the size of Chunk A.
+- PREV_INUSE of the next physical chunk is cleared.
+- Chunk A belongs to the Unsorted Bin, not Tcache.
+- Its fd and bk fields remain regular chunk pointers.
+
+#### Case 3: Multiple free chunks in Unsorted Bin
+
+```text
+    +---------------------------------------------------------------------------------------------------------------------------------------------------------------+
+    |                                                                                                                                                               |
+    |   malloc_state (Arena)                       Heap memory                                                                                                      |
+    |   ====================                       ===========                                                                                                      |
+    |                                                                                                                                                               |
+    |   +--------------------------------+                                                                                                                          |
+    |   | +0x000 mutex                   |                                                                                                                          |
+    |   | +0x004 flags                   |         Chunk A (0x110)                        Chunk B (0x500)                        Chunk C (0x190)                    |
+    |   +--------------------------------+         Newest / First                         Middle                                 Oldest / Last                     |
+    |   | +0x008 fastbinsY[10]           |                                                                                                                          |
+    |   +--------------------------------+         +----------------------------+         +----------------------------+         +----------------------------+     |
+    +-->| +0x058 top [U]                 |<-+  +-->| +0x00 prev_size [A]        |<-+  +-->| +0x00 prev_size [B]        |<-+  +-->| +0x00 prev_size [C]        |<-+  |
+        +--------------------------------+  |  |   +----------------------------+  |  |   +----------------------------+  |  |   +----------------------------+  |  |
+        | +0x060 last_remainder          |  |  |   | +0x08 size = 0x111         |  |  |   | +0x08 size = 0x501         |  |  |   | +0x08 size = 0x191         |  |  |
+        +================================+  |  |   +============================+  |  |   +============================+  |  |   +============================+  |  |
+        | +0x068 bins[0]: fd = A         |--x--+   | +0x10 fd = B               |--x--+   | +0x10 fd = C               |--x--+   | +0x10 fd = U               |--x--+
+        +--------------------------------+  |      +----------------------------+  |      +----------------------------+  |      +----------------------------+  |
+ +------| +0x070 bins[1]: bk = C         |  +------| +0x18 bk = U               |  +------| +0x18 bk = A               |  +------| +0x18 bk = B               |  |
+ |      +================================+         +----------------------------+         +----------------------------+         +----------------------------+  |
+ |      | +0x078 bins[2]                 |         | +0x20                      |         | +0x20 fd_nextsize = NULL   |         | +0x20                      |  |
+ |      | +0x080 bins[3]                 |         |                            |         +----------------------------+         |                            |  |
+ |      |                                |         |                            |         | +0x28 bk_nextsize = NULL   |         |                            |  |
+ |      |           Smallbins            |         |                            |         +----------------------------+         |                            |  |
+ |      |               ...              |         |      Remaining data        |         | +0x30                      |         |      Remaining data        |  |
+ |      |                                |         |                            |         |                            |         |                            |  |
+ |      |           Largebins            |         |                            |         |      Remaining data        |         |                            |  |
+ |      |               ...              |         |            ...             |         |                            |         |            ...             |  |
+ |      |                                |         |                            |         |            ...             |         |                            |  |
+ |      | +0x850 bins[253]               |         |                            |         |                            |         |                            |  |
+ |      +--------------------------------+         +============================+         +============================+         +============================+  |
+ |      | +0x858 binmap[4]               |         | +0x110 prev_size = 0x110   |         | +0x500 prev_size = 0x500   |         | +0x190 prev_size = 0x190   |  |
+ |      +--------------------------------+         +----------------------------+         +----------------------------+         +----------------------------+  |
+ |      | +0x868 next                    |         | +0x118 size (P = 0)        |         | +0x508 size (P = 0)        |         | +0x198 size (P = 0)        |  |
+ |      +--------------------------------+         +----------------------------+         +----------------------------+         +----------------------------+  |
+ |      | +0x870 next_free               |         |                            |         |                            |         |                            |  |
+ |      +--------------------------------+         |          User data         |         |          User data         |         |          User data         |  |
+ |      | +0x878 attached_threads        |         |             ...            |         |             ...            |         |             ...            |  |
+ |      +--------------------------------+         +----------------------------+         +----------------------------+         +----------------------------+  |
+ |      | +0x880 system_mem              |           Next physical chunk                   Next physical chunk                   Next physical chunk           |
+ |      +--------------------------------+                                                                                                                       |
+ |      | +0x888 max_system_mem          |           Small unsorted chunk                  Large unsorted chunk                  Small unsorted chunk           |
+ |      +--------------------------------+                                                                                                                       |
+ |                                                                                                                                                               |
+ +---------------------------------------------------------------------------------------------------------------------------------------------------------------+
+```
+
+- The Arena's fd points to the first chunk.
+- The Arena's bk points to the last chunk.
+- The first chunk's bk points back to the sentinel.
+- The last chunk's fd points back to the sentinel.
+- Intermediate chunks point to their logical neighbors.
+- Unsorted chunks may have different sizes.
+- Large unsorted chunks have both nextsize pointers initialized to NULL.
+- Tcache does not change the circular doubly linked list structure.
+
+#### Pointer relationships
+
+```text
+                   Empty        One chunk       Multiple chunks
+                   =====        =========       ===============
+
+  U->fd              U              A                  A
+  U->bk              U              A                  C
+
+  A->fd              -              U                  B
+  A->bk              -              U                  U
+
+  B->fd              -              -                  C
+  B->bk              -              -                  A
+
+  C->fd              -              -                  U
+  C->bk              -              -                  B
+```
+
+#### Unsorted Bin sentinel
+
+```text
+  malloc_state                  Viewed as malloc_chunk
+  ============                  ======================
+
+  +----------------------+      +----------------------+
+  | top                  |      | Header placeholder   | +0x00
+  +----------------------+      +----------------------+
+  | last_remainder       |      | Header placeholder   | +0x08
+  +======================+      +======================+
+  | bins[0]              |      | fd                   | +0x10
+  +----------------------+      +----------------------+
+  | bins[1]              |      | bk                   | +0x18
+  +======================+      +======================+
+
+
+  U = Arena + 0x58
+
+  Address of U->fd = Arena + 0x68
+  Address of U->bk = Arena + 0x70
+```
+
+The sentinel is not a real heap chunk.
+
+The top and last_remainder fields retain their original
+meanings as Arena metadata.
+
+#### Properties
+
+```text
+  Bin index           : 1
+  Arena storage       : bins[0], bins[1]
+  Number of bins      : 1 per Arena
+
+  Data structure      : Circular doubly linked list
+  Chunk size          : Variable
+  Maximum chunk count : No fixed limit
+
+  Insertion           : fd side (front)
+  Scanning            : bk side (back)
+  Ordering            : FIFO-like
+  Size-based sorting  : No
+
+  Pointer type        : Raw chunk pointer
+  Safe-Linking        : No
+  Binmap tracking     : No
+
+  Tcache              : Present
+  Tcache interaction  : Yes
+```
+
+#### Changes: Tcache introduction
+
+Glibc 2.26 introduces a per-thread cache.
+
+Tcache is independent of the Arena's Unsorted Bin.
+It does not add or replace any fields in the Unsorted Bin
+sentinel or its doubly linked list.
+
+```text
+  Tcache                            Unsorted Bin
+  ======                            ============
+
+  Per-thread structure              Per-arena structure
+
+  +----------------------+          +----------------------+
+  | tcache               |          | malloc_state         |
+  +----------+-----------+          +----------------------+
+             |                      | ...                  |
+             v                      +----------------------+
+  +----------------------+          | top [U]              |
+  | counts[64]           |          +----------------------+
+  +----------------------+          | last_remainder       |
+  | entries[64]          |          +======================+
+  +----------------------+          | bins[0]: fd          |
+                                    +----------------------+
+                                    | bins[1]: bk          |
+                                    +======================+
+
+  Singly linked lists               Circular doubly linked list
+
+  Per size class                    No fixed size class
+
+  Thread-local cache                Arena-managed bin
+```
+
+#### Changes: Chunk movement
+
+```text
+                           free()
+                              |
+                              v
+                  +------------------------+
+                  | Tcache eligibility     |
+                  | and available capacity |
+                  +------------------------+
+                       |              |
+                      YES             NO
+                       |              |
+                       v              v
+                   +--------+   +------------------+
+                   | Tcache |   | Fastbin eligible?|
+                   +--------+   +------------------+
+                                     |         |
+                                    YES        NO
+                                     |         |
+                                     v         v
+                               +---------+  +----------------+
+                               | Fastbin |  | Consolidation  |
+                               +---------+  +----------------+
+                                     |         |          |
+                                     |         |          v
+                                     |         |     +-----------+
+                                     |         |     | Top Chunk |
+                                     |         |     +-----------+
+                                     v         v
+                             malloc_consolidate()
+                                     |         |
+                                     +----+----+
+                                          |
+                                          v
+                                   +--------------+
+                                   | Unsorted Bin | <--- Split remainder
+                                   +--------------+
+```
+
+The diagram represents the common non-mmapped free path.
+
+Chunks retained in Tcache do not undergo immediate normal
+consolidation.
+
+Chunks merged into the Top Chunk do not enter Unsorted Bin.
+
+#### Changes: Allocation and Tcache filling
+
+```text
+                       malloc()
+                          |
+                          v
+                +------------------+
+                | Check Tcache     |
+                +------------------+
+                    |          |
+                   HIT        MISS
+                    |          |
+                    v          v
+               Allocation   Arena allocation
+                               |
+                              ...
+                               |
+                               v
+                       +--------------+
+                       | Unsorted Bin |
+                       +--------------+
+                               |
+                               v
+                        Examine chunk
+                               |
+                   +-----------+-----------+
+                   |                       |
+               Exact fit              Non-exact fit
+                   |                       |
+                   v                       v
+             +------------+          Regular binning
+             | Tcache     |             /       \
+             | eligible?  |            /         \
+             +------------+           v           v
+               |        |          Smallbin    Largebin
+              YES       NO
+               |        |
+               v        v
+          Cache chunk  Allocation
+               |
+               v
+          Continue scan
+               |
+               v
+          Return cached
+          chunk when applicable
+```
+
+This is a simplified representation of the allocation path.
+
+Special cases, including last_remainder splitting and
+earlier Arena allocation paths, are omitted.
+
+#### Version comparison
+
+```text
+  Property                 Glibc 2.23          Glibc 2.26
+  ========                 ==========          ==========
+
+  Sentinel offset          0x58                0x58
+  bins[0] offset           0x68                0x68
+  bins[1] offset           0x70                0x70
+
+  Linked list              Circular DLL        Circular DLL
+  fd/bk pointers           Raw                 Raw
+  Safe-Linking             No                  No
+
+  Tcache                   Absent              Present
+  Tcache filling           No                  Yes
+  Arena layout change      -                   None
+```
+
+#### Legend
+
+```text
+  [U]   : Unsorted Bin sentinel address
+  [A]   : Chunk A base address
+  [B]   : Chunk B base address
+  [C]   : Chunk C base address
+
+  --->  : Raw pointer
+  <---  : Raw pointer
+  x     : Crossing lines (not connected)
+  +     : Connection or corner
+  ====  : Metadata / data separator or physical chunk boundary
+
+  P     : PREV_INUSE
+```
+
+- Chunk boxes are not drawn to scale.
+- Logical neighbors are not necessarily physical neighbors.
+- Newest / Oldest refer to insertion order.
+- All offsets assume the standard x86-64 layout.
+- The three cases represent independent states of the same bin.
+
+</details>
+
+<details>
+<summary>Glibc 2.27 - 2.28</summary>
+
+#### Case 1: Empty Unsorted Bin
+
+```text
+        malloc_state (Arena)                            Heap memory
+        ====================                            ===========
+
+        +---------------------------------+
+        | +0x000 mutex                    |
+        | +0x004 flags                    |
+        +---------------------------------+
+        | +0x008 have_fastchunks (4 B)    |
+        | +0x00c padding (4 B)            |
+        +---------------------------------+
+        | +0x010 fastbinsY[10]            |
+        +---------------------------------+
+   +--->| +0x060 top [U]                  |<--+
+   |    +---------------------------------+   |
+   |    | +0x068 last_remainder           |   |          No free chunks
+   |    +=================================+   |
+   |    | +0x070 bins[0]: fd = U          |---+
+   |    +---------------------------------+
+   +----| +0x078 bins[1]: bk = U          |
+        +=================================+
+        | +0x080 bins[2]: fd (0x20)       |
+        | +0x088 bins[3]: bk (0x20)       |
+        |                                 |
+        |           Smallbins             |
+        |               ...               |
+        |                                 |
+        |           Largebins             |
+        |               ...               |
+        |                                 |
+        | +0x858 bins[253]                |
+        +---------------------------------+
+        | +0x860 binmap[4]                |
+        +---------------------------------+
+        | +0x870 next                     |
+        | +0x878 next_free                |
+        | +0x880 attached_threads         |
+        | +0x888 system_mem               |
+        | +0x890 max_system_mem           |
+        +---------------------------------+
+```
+
+- `U->fd = U`
+- `U->bk = U`
+- Both pointers refer to the sentinel.
+- An empty Unsorted Bin does not use NULL pointers.
+- The sentinel is now located at Arena + 0x60.
+- An empty Unsorted Bin does not imply that Fastbins,
+  Tcache or other bins are empty.
+- `have_fastchunks` is independent of the Unsorted Bin state.
+
+#### Case 2: One free chunk in Unsorted Bin
+
+```text
+   +-------------------------------------------------------------------------------------------+
+   |                                                                                           |
+   |    malloc_state (Arena)                             Heap memory                           |
+   |    +---------------------------------+                                                    |
+   |    | +0x000 mutex                    |                                                    |
+   |    | +0x004 flags                    |                                                    |
+   |    +---------------------------------+                                                    |
+   |    | +0x008 have_fastchunks (4 B)    |                                                    |
+   |    | +0x00c padding (4 B)            |                                                    |
+   |    +---------------------------------+              Chunk A (0x110)                       |
+   |    | +0x010 fastbinsY[10]            |              First / last                          |
+   |    +---------------------------------+              +------------------------------+      |
+   +--->| +0x060 top [U]                  |<--+      +-->| +0x00 prev_size [A]          |<--+  |
+        +---------------------------------+   |      |   +------------------------------+   |  |
+        | +0x068 last_remainder           |   |      |   | +0x08 size = 0x111           |   |  |
+        +=================================+   |      |   +==============================+   |  |
+        | +0x070 bins[0]: fd = A          |---x------+   | +0x10 fd = U                 |---x--+
+        +---------------------------------+   |          +------------------------------+   |
+ +------| +0x078 bins[1]: bk = A          |   +----------| +0x18 bk = U                 |   |
+ |      +=================================+              +------------------------------+   |
+ |      | +0x080 bins[2]: fd (0x20)       |              | +0x20 Remaining data         |   |
+ |      | +0x088 bins[3]: bk (0x20)       |              |                              |   |
+ |      |                                 |              |                              |   |
+ |      |           Smallbins             |              |                              |   |
+ |      |               ...               |              |                              |   |
+ |      |                                 |              | ...                          |   |
+ |      |           Largebins             |              +==============================+   |
+ |      |               ...               |              | +0x110 prev_size = 0x110     |   |
+ |      | +0x858 bins[253]                |              +------------------------------+   |
+ |      +---------------------------------+              | +0x118 size (P = 0)          |   |
+ |      | +0x860 binmap[4]                |              +------------------------------+   |
+ |      +---------------------------------+               Next physical chunk                |
+ |      | +0x870 next                     |                                                 |
+ |      | +0x878 next_free                |                                                 |
+ |      | +0x880 attached_threads         |                                                 |
+ |      | +0x888 system_mem               |                                                 |
+ |      | +0x890 max_system_mem           |                                                 |
+ |      +---------------------------------+                                                 |
+ |                                                                                          |
+ +------------------------------------------------------------------------------------------+
+```
+
+- `U->fd = A`
+- `U->bk = A`
+- `A->fd = U`
+- `A->bk = U`
+- Chunk A is both the first and the last chunk.
+- Both Arena pointers refer to the same chunk.
+- Both chunk pointers refer back to the sentinel.
+- The next physical chunk records the size of Chunk A.
+- PREV_INUSE of the next physical chunk is cleared.
+- Chunk A belongs to the Unsorted Bin, not Tcache.
+
+#### Case 3: Multiple free chunks in Unsorted Bin
+
+```text
+   +---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+   |                                                                                                                                                                                       |
+   |    malloc_state (Arena)                             Heap memory                                                                                                                       |
+   |    +---------------------------------+                                                                                                                                                |
+   |    | +0x000 mutex                    |                                                                                                                                                |
+   |    | +0x004 flags                    |                                                                                                                                                |
+   |    +---------------------------------+                                                                                                                                                |
+   |    | +0x008 have_fastchunks (4 B)    |                                                                                                                                                |
+   |    | +0x00c padding (4 B)            |                                                                                                                                                |
+   |    +---------------------------------+              Chunk A (0x110)                               Chunk B (0x500)                               Chunk C (0x190)                       |
+   |    | +0x010 fastbinsY[10]            |              Newest / first                                Middle                                        Oldest / last                         |
+   |    +---------------------------------+              +------------------------------+              +------------------------------+              +------------------------------+      |
+   +--->| +0x060 top [U]                  |<--+      +-->| +0x00 prev_size [A]          |<--+      +-->| +0x00 prev_size [B]          |<--+      +-->| +0x00 prev_size [C]          |<--+  |
+        +---------------------------------+   |      |   +------------------------------+   |      |   +------------------------------+   |      |   +------------------------------+   |  |
+        | +0x068 last_remainder           |   |      |   | +0x08 size = 0x111           |   |      |   | +0x08 size = 0x501           |   |      |   | +0x08 size = 0x191           |   |  |
+        +=================================+   |      |   +==============================+   |      |   +==============================+   |      |   +==============================+   |  |
+        | +0x070 bins[0]: fd = A          |---x------+   | +0x10 fd = B                 |---x------+   | +0x10 fd = C                 |---x------+   | +0x10 fd = U                 |---x--+
+        +---------------------------------+   |          +------------------------------+   |          +------------------------------+   |          +------------------------------+   |
+ +------| +0x078 bins[1]: bk = C          |   +----------| +0x18 bk = U                 |   +----------| +0x18 bk = A                 |   +----------| +0x18 bk = B                 |   |
+ |      +=================================+              +------------------------------+              +------------------------------+              +------------------------------+   |
+ |      | +0x080 bins[2]: fd (0x20)       |              | +0x20 Remaining data         |              | +0x20 fd_nextsize = NULL     |              | +0x20 Remaining data         |   |
+ |      | +0x088 bins[3]: bk (0x20)       |              |                              |              +------------------------------+              |                              |   |
+ |      |                                 |              |                              |              | +0x28 bk_nextsize = NULL     |              |                              |   |
+ |      |           Smallbins             |              |                              |              +------------------------------+              |                              |   |
+ |      |               ...               |              |                              |              | +0x30 Remaining data         |              |                              |   |
+ |      |                                 |              | ...                          |              | ...                          |              | ...                          |   |
+ |      |           Largebins             |              +==============================+              +==============================+              +==============================+   |
+ |      |               ...               |              | +0x110 prev_size = 0x110     |              | +0x500 prev_size = 0x500     |              | +0x190 prev_size = 0x190     |   |
+ |      | +0x858 bins[253]                |              +------------------------------+              +------------------------------+              +------------------------------+   |
+ |      +---------------------------------+              | +0x118 size (P = 0)          |              | +0x508 size (P = 0)          |              | +0x198 size (P = 0)          |   |
+ |      | +0x860 binmap[4]                |              +------------------------------+              +------------------------------+              +------------------------------+   |
+ |      +---------------------------------+               Next physical chunk                           Next physical chunk                           Next physical chunk                |
+ |      | +0x870 next                     |                                                                                                                                             |
+ |      | +0x878 next_free                |               Small unsorted chunk                          Large unsorted chunk                          Small unsorted chunk              |
+ |      | +0x880 attached_threads         |                                                                                                                                             |
+ |      | +0x888 system_mem               |                                                                                                                                             |
+ |      | +0x890 max_system_mem           |                                                                                                                                             |
+ |      +---------------------------------+                                                                                                                                             |
+ |                                                                                                                                                                                      |
+ +--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+```
+
+- The Arena's fd points to the first chunk.
+- The Arena's bk points to the last chunk.
+- The first chunk's bk points back to the sentinel.
+- The last chunk's fd points back to the sentinel.
+- Intermediate chunks point to their logical neighbors.
+- Unsorted chunks may have different sizes.
+- Large unsorted chunks have both nextsize pointers
+  initialized to NULL.
+- The doubly linked list structure remains unchanged
+  from previous versions.
+
+#### Pointer relationships
+
+```text
+                   Empty        One chunk       Multiple chunks
+                   =====        =========       ===============
+
+  U->fd              U              A                  A
+  U->bk              U              A                  C
+
+  A->fd              -              U                  B
+  A->bk              -              U                  U
+
+  B->fd              -              -                  C
+  B->bk              -              -                  A
+
+  C->fd              -              -                  U
+  C->bk              -              -                  B
+```
+
+#### Unsorted Bin sentinel
+
+```text
+  malloc_state                      Viewed as malloc_chunk
+  ============                      ======================
+
+  +-------------------------+       +-------------------------+
+  | +0x060 top              |       | +0x00 Header placeholder|
+  +-------------------------+       +-------------------------+
+  | +0x068 last_remainder   |       | +0x08 Header placeholder|
+  +=========================+       +=========================+
+  | +0x070 bins[0]          |       | +0x10 fd                |
+  +-------------------------+       +-------------------------+
+  | +0x078 bins[1]          |       | +0x18 bk                |
+  +=========================+       +=========================+
+
+
+  U = Arena + 0x60
+
+  Address of U->fd = Arena + 0x70
+  Address of U->bk = Arena + 0x78
+```
+
+The sentinel is not a real heap chunk.
+
+The top and last_remainder fields retain their original
+meaning as Arena metadata.
+
+The sentinel address must not be confused with the
+value stored in the top pointer.
+
+#### Changes: Arena metadata
+
+```text
+       Glibc <= 2.26                      Glibc 2.27 - 2.28
+       =============                      =================
+
+       +-------------------------+        +-------------------------+
+ 0x000 | mutex                   |  0x000 | mutex                   |
+       +-------------------------+        +-------------------------+
+ 0x004 | flags                   |  0x004 | flags                   |
+       +-------------------------+        +-------------------------+
+ 0x008 | fastbinsY[0]            |  0x008 | have_fastchunks         | <-- New
+       +-------------------------+        +-------------------------+
+ 0x010 | fastbinsY[1]            |  0x00c | padding                 |
+       +-------------------------+        +-------------------------+
+       | ...                     |  0x010 | fastbinsY[0]            |
+       |                         |        +-------------------------+
+       |                         |  0x018 | fastbinsY[1]            |
+       |                         |        +-------------------------+
+       |                         |        | ...                     |
+       +-------------------------+        +-------------------------+
+ 0x050 | fastbinsY[9]            |  0x058 | fastbinsY[9]            |
+       +-------------------------+        +-------------------------+
+ 0x058 | top [U]                 |  0x060 | top [U]                 |
+       +-------------------------+        +-------------------------+
+ 0x060 | last_remainder          |  0x068 | last_remainder          |
+       +=========================+        +=========================+
+ 0x068 | bins[0]: fd             |  0x070 | bins[0]: fd             |
+       +-------------------------+        +-------------------------+
+ 0x070 | bins[1]: bk             |  0x078 | bins[1]: bk             |
+       +=========================+        +=========================+
+       | ...                     |        | ...                     |
+       +-------------------------+        +-------------------------+
+ 0x858 | binmap[4]               |  0x860 | binmap[4]               |
+       +-------------------------+        +-------------------------+
+ 0x868 | next                    |  0x870 | next                    |
+       +-------------------------+        +-------------------------+
+ 0x870 | next_free               |  0x878 | next_free               |
+       +-------------------------+        +-------------------------+
+ 0x878 | attached_threads        |  0x880 | attached_threads        |
+       +-------------------------+        +-------------------------+
+ 0x880 | system_mem              |  0x888 | system_mem              |
+       +-------------------------+        +-------------------------+
+ 0x888 | max_system_mem          |  0x890 | max_system_mem          |
+       +-------------------------+        +-------------------------+
+```
+
+- `have_fastchunks` becomes an independent int field.
+- The field occupies 4 bytes.
+- Alignment requires another 4 bytes of padding.
+- The remaining Arena fields move forward by 8 bytes.
+- The physical layout of Unsorted Bin chunks is unchanged.
+
+#### Changes: have_fastchunks
+
+```text
+                malloc_state
+                ============
+
+                +---------------------------+
+         0x000  | mutex                     |
+                +---------------------------+
+         0x004  | flags                     |
+                +---------------------------+
+         0x008  | have_fastchunks           |
+                +---------------------------+
+         0x00c  | padding                   |
+                +---------------------------+
+         0x010  | fastbinsY[10]             |
+                +---------------------------+
+                | ...                       |
+                +---------------------------+
+
+
+                 Arena initialization
+                          |
+                          v
+                  have_fastchunks = 0
+                          |
+                          | Fastbin insertion
+                          v
+                  have_fastchunks = 1
+                          |
+                          | malloc_consolidate()
+                          v
+                  have_fastchunks = 0
+```
+
+The field is an approximate indicator of Fastbin activity.
+
+It is not a chunk counter and does not describe the number
+of chunks in either Fastbins or the Unsorted Bin.
+
+Its purpose is to reduce unnecessary consolidation calls.
+
+#### Chunk movement
+
+```text
+                         free()
+                            |
+                            v
+                  Tcache can accept?
+                      /          \
+                    YES           NO
+                     |             |
+                     v             v
+                  Tcache     Fastbin eligible?
+                                /        \
+                              YES         NO
+                               |           |
+                               v           v
+                            Fastbin   Normal consolidation
+                               |           |
+                               |           |
+                    malloc_consolidate()   |
+                               |           |
+                               +-----+-----+
+                                     |
+                          Consolidation result
+                                     |
+                            +--------+--------+
+                            |                 |
+                            v                 v
+                        Top Chunk      Unsorted Bin <--- Split remainder
+                                             |
+                                             | malloc() processing
+                                             |
+                     +-----------------------+----------------------+
+                     |                       |                      |
+                     v                       v                      v
+                 Allocation               Smallbin               Largebin
+                     |
+                     +--- Tcache filling when applicable
+```
+
+This diagram summarizes the common allocator paths.
+
+Tcache interaction remains present, as introduced
+in Glibc 2.26.
+
+#### Properties
+
+```text
+  Bin index           : 1
+  Arena storage       : bins[0], bins[1]
+  Number of bins      : 1 per Arena
+
+  Sentinel offset     : 0x060
+  Sentinel fd offset  : 0x070
+  Sentinel bk offset  : 0x078
+
+  Data structure      : Circular doubly linked list
+  Chunk size          : Variable
+  Maximum chunk count : No fixed limit
+
+  Insertion           : fd side (front)
+  Scanning            : bk side (back)
+  Ordering            : FIFO-like
+  Size-based sorting  : No
+
+  Pointer type        : Raw chunk pointer
+  Safe-Linking        : No
+  Binmap tracking     : No
+
+  Tcache              : Present
+  Tcache interaction  : Yes
+
+  have_fastchunks     : Independent int field
+  Arena padding       : 4 bytes
+```
+
+#### Version comparison
+
+```text
+  Property                 Glibc 2.26          Glibc 2.27 - 2.28
+  ========                 ==========          =================
+
+  have_fastchunks field     Absent              Present
+  Alignment padding         -                   4 bytes
+
+  fastbinsY offset           0x08                0x10
+  Sentinel offset            0x58                0x60
+  bins[0] offset             0x68                0x70
+  bins[1] offset             0x70                0x78
+
+  Linked list               Circular DLL        Circular DLL
+  fd/bk pointers            Raw                 Raw
+  Chunk layout              Unchanged           Unchanged
+
+  Tcache                    Present             Present
+  Safe-Linking              No                  No
+```
+
+#### Legend
+
+```text
+  [U]   : Unsorted Bin sentinel address
+  [A]   : Chunk A base address
+  [B]   : Chunk B base address
+  [C]   : Chunk C base address
+
+  --->  : Raw pointer
+  <---  : Raw pointer
+  x     : Crossing lines (not connected)
+  +     : Connection or corner
+  ====  : Metadata / data separator or physical chunk boundary
+
+  P     : PREV_INUSE
+```
+
+- Chunk boxes are not drawn to scale.
+- Logical neighbors are not necessarily physical neighbors.
+- Newest / Oldest refer to insertion order.
+- All offsets assume the standard x86-64 layout.
+- The three cases represent independent states of the same bin.
+- Chunk size values assume ordinary consolidated free chunks.
+- Distribution-specific security backports may introduce
+  additional integrity checks without changing this layout.
+
+</details>
